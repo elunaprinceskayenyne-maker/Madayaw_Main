@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign In - Madayaw Laundry Shop</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="signin">
+  <div class="login">
+    <div class="washer" aria-hidden="true"><div class="knobs"><span></span><span></span></div><div class="door"><div class="drum"><b></b><b></b><b></b></div></div></div>
+    <div class="side">
+      <h2>Madayaw Laundry Shop</h2>
+      <p>Sign in to manage your inventory.</p>
+      <p class="red" role="alert" id="error"></p>
+      <form id="loginForm">
+        <label for="user">Username</label><input id="user" autocomplete="username" required>
+        <label for="pass">Password</label><input id="pass" type="password" autocomplete="current-password" required>
+        <p id="caps" class="red" hidden>Caps Lock is on.</p>
+        <label><input type="checkbox" id="show"> Show password</label>
+        <button>Sign In</button>
+      </form>
+    </div>
+  </div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
+<script src="bubbles.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+db.auth.getSession().then(({ data }) => { if (data.session) location.replace("index.html"); });
+$("show").onchange = e => $("pass").type = e.target.checked ? "text" : "password";
+$("pass").onkeyup = e => $("caps").hidden = !e.getModifierState("CapsLock");
+$("loginForm").onsubmit = async e => {
+  e.preventDefault();
+  const card = document.querySelector(".login");
+  card.classList.remove("shake");
+  card.classList.add("spin");
+  const { error } = await db.auth.signInWithPassword({ email: $("user").value.trim() + "@madayaw.com", password: $("pass").value });
+  if (error) { $("error").textContent = error.message; card.classList.remove("spin"); card.classList.add("shake"); }
+  else location.replace("index.html");
+};
+</script>
+</body>
+</html>

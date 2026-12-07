@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Madayaw Laundry Shop Inventory</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="appView" hidden>
+<header><h1>Madayaw Laundry Shop Inventory</h1><div>Hello, admin | <a href="#" id="out">Sign Out</a></div></header>
+<main>
+  <div class="line" aria-hidden="true"><span>👕</span><span>🧦</span><span>👖</span><span>👗</span><span>🧺</span><span>🩳</span><span>🧼</span><span>👚</span></div>
+  <section class="stats">
+    <button type="button" id="all"><b id="count">0</b>items on the shelf</button>
+    <button type="button" id="low" class="warn" aria-pressed="false"><b id="lowCount">0</b>low on stock (tap to view)</button>
+    <div><b id="value">₱0.00</b>total stock value</div>
+  </section>
+  <div class="panel">
+    <h2 id="formTitle">Add Item</h2>
+    <form id="itemForm" action="">
+      <input type="hidden" name="id">
+      <input name="name" placeholder="Item name" maxlength="100" required>
+      <select name="category" required></select>
+      <input name="qty" type="number" min="0" placeholder="Quantity" required>
+      <input name="price" type="number" min="0" step="0.01" placeholder="Price" required>
+      <button id="save">Add</button>
+      <a href="#" id="cancel" hidden>Cancel</a>
+    </form>
+  </div>
+  <div class="panel">
+    <h2>Item List</h2>
+    <div class="tools"><input id="search" type="search" placeholder="Search items" aria-label="Search items"><select id="cat" aria-label="Filter by category"></select></div>
+    <table>
+      <thead><tr><th><button data-sort="item_name">Item</button></th><th><button data-sort="category_name">Category</button></th><th><button data-sort="quantity">Quantity</button></th><th><button data-sort="price">Price</button></th><th>Actions</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p id="empty" hidden>No items match. Clear the search or add a new item above.</p>
+  </div>
+  <div class="panel">
+    <h2>Recent Activity</h2>
+    <table><thead><tr><th>Date and time</th><th>Item</th><th>Action</th><th>Quantity</th></tr></thead><tbody id="logs"></tbody></table>
+  </div>
+</main>
+<dialog id="confirm"><form method="dialog"><h2>Delete this item?</h2><p id="what"></p>
+  <button value="yes" id="yes" class="danger">Delete item</button> <button value="no">Keep it</button></form></dialog>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
+<script src="bubbles.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const form = $("itemForm"), f = form.elements;
+const esc = t => String(t ?? "—").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const peso = n => "₱" + Number(n).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+let items = [], lowOnly = false, key = "item_name", dir = 1, delId;
+
+function toast(text) {
+  document.querySelector(".toast")?.remove();
+  const t = Object.assign(document.createElement("div"), { className: "toast", textContent: text });
+  t.setAttribute("role", "status");
+  document.body.append(t);
+}
+async function load() {
+  const res = await Promise.all([
+    db.from("item_list").select(), db.from("categories").select().order("category_name"),
+    db.from("activity_log").select().order("log_id", { ascending: false }).limit(10), db.rpc("fn_total_value")
+  ]);
+  const bad = res.find(r => r.error);
+  if (bad) return toast(bad.error.message);
+  const [list, cats, logs, total] = res.map(r => r.data);
+  items = list;
+  $("count").textContent = items.length;
+  $("lowCount").textContent = items.filter(i => i.status !== "In stock").length;
+  $("value").textContent = peso(total);
+  const chosen = [f.category.value, $("cat").value];
+  f.category.innerHTML = '<option value="">Select category</option>' + cats.map(c => `<option value="${c.category_id}">${esc(c.category_name)}</option>`).join("");
+  $("cat").innerHTML = '<option value="">All categories</option>' + cats.map(c => `<option>${esc(c.category_name)}</option>`).join("");
+  [f.category.value, $("cat").value] = chosen;
+  $("logs").innerHTML = logs.map(l => `<tr><td>${esc(l.logged_at.replace("T", " "))}</td><td>${esc(l.item_name)}</td><td>${esc(l.action)}</td><td>${esc(l.old_qty)} → ${esc(l.new_qty)}</td></tr>`).join("") || '<tr><td colspan="4">No activity yet.</td></tr>';
+  render();
+}
+function render() {
+  const q = $("search").value.toLowerCase(), cat = $("cat").value;
+  const shown = items.filter(i => i.item_name.toLowerCase().includes(q) && (!cat || i.category_name === cat) && (!lowOnly || i.status !== "In stock"))
+    .sort((a, b) => dir * String(a[key]).localeCompare(String(b[key]), undefined, { numeric: true }));
+  $("rows").innerHTML = shown.map(i => `<tr><td><strong>${esc(i.item_name)}</strong></td><td>${esc(i.category_name)}</td>
+    <td><span class="stepper"><button data-id="${i.item_id}" data-step="-1" aria-label="Remove one">−</button><span>${i.quantity}</span><button data-id="${i.item_id}" data-step="1" aria-label="Add one">+</button></span>${i.status !== "In stock" ? `<em>${esc(i.status)}</em>` : ""}</td>
+    <td>${peso(i.price)}</td><td class="actions"><a href="#" data-edit="${i.item_id}">Edit</a> <button class="del" data-del="${i.item_id}">Delete</button></td></tr>`).join("");
+  $("empty").hidden = shown.length > 0;
+  $("low").setAttribute("aria-pressed", lowOnly);
+}
+async function done(request, message) {
+  const { error } = await request;
+  toast(error ? error.message : message);
+  await load();
+  return !error;
+}
+function resetForm() {
+  form.reset(); f.id.value = "";
+  $("formTitle").textContent = "Add Item"; $("save").textContent = "Add"; $("cancel").hidden = true;
+}
+
+form.onsubmit = async e => {
+  e.preventDefault();
+  $("save").disabled = true;
+  const ok = await done(db.rpc("save_item", { p_id: +f.id.value, p_name: f.name.value, p_category: +f.category.value, p_qty: +f.qty.value, p_price: +f.price.value }),
+    f.id.value ? "Item updated" : "Item added");
+  $("save").disabled = false;
+  if (ok) resetForm();
+};
+$("cancel").onclick = e => { e.preventDefault(); resetForm(); };
+$("rows").onclick = e => {
+  const d = e.target.dataset;
+  const item = items.find(i => i.item_id == (d.id || d.edit || d.del));
+  if (!item) return;
+  e.preventDefault();
+  if (d.step) done(db.rpc("adjust_stock", { p_id: item.item_id, p_change: +d.step }), "Quantity updated");
+  if (d.edit) {
+    f.id.value = item.item_id; f.name.value = item.item_name; f.category.value = item.category_id;
+    f.qty.value = item.quantity; f.price.value = item.price;
+    $("formTitle").textContent = "Update Item"; $("save").textContent = "Update"; $("cancel").hidden = false;
+    form.scrollIntoView();
+  }
+  if (d.del) { delId = item.item_id; $("what").textContent = item.item_name; $("confirm").returnValue = ""; $("confirm").showModal(); }
+};
+$("confirm").onclose = () => { if ($("confirm").returnValue === "yes") done(db.from("items").delete().eq("item_id", delId), "Item deleted"); };
+$("search").oninput = $("cat").onchange = render;
+$("low").onclick = () => { lowOnly = !lowOnly; render(); };
+$("all").onclick = () => { lowOnly = false; $("search").value = $("cat").value = ""; render(); };
+document.querySelectorAll("[data-sort]").forEach(b => b.onclick = () => {
+  dir = key === b.dataset.sort ? -dir : 1; key = b.dataset.sort; render();
+});
+
+$("out").onclick = async e => { e.preventDefault(); await db.auth.signOut(); location.replace("login.html"); };
+db.auth.getSession().then(({ data }) => {
+  if (!data.session) return location.replace("login.html");
+  $("appView").hidden = false;
+  load();
+});
+</script>
+</body>
+</html>
